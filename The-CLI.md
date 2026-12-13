@@ -1,252 +1,121 @@
 # The CLI
 
-`bin/mstack` is on `PATH` for every Bash call while the plugin is enabled. It is a small `sh`
-launcher over `src/cli.ts`; there is no build step, and the CLI uses only `node:` builtins.
-Every output block below is from one real run in a scratch repository, except where a command
-is shown refusing for a documented reason. The scratch queue mirrors `examples/notes-cli`:
-`greet-flag` is the [Getting-Started](Getting-Started) walkthrough item, and ids 2 and 3
-are the example's `cli-search` and `export-json`, so the fork item here is the same item, same
-id, same question you will meet in the shipped example.
+`mstack` is one command with subcommands. Claude Code puts it on `PATH` for every Bash call
+once the plugin is installed. Inside this repository use `./bin/mstack`, because the copy on
+`PATH` is the installed plugin, which can be older than the checkout: `./bin/mstack version`
+prints which copy runs. It needs `bun` or `node` 22.6+, and uses only `node:` builtins.
 
-```
-Exit codes: 0 pass, 1 gate failure or wait, 2 usage error or stop.
+```console
+$ mstack version
+mstack 0.3.0 at ...
 ```
 
-That line is from `mstack help`, and it is exact: 1 means "this told you something is wrong"
-(a red gate, a stale verdict, a merge gate saying wait), 2 means "this command did not run"
-(bad arguments, an illegal transition, an unanswered fork). The one deliberate exception is
-`mstack statusline`, which parses leniently and exits 0 on anything, because a typo in your
-settings must not turn the status bar into an error message.
+Each of `state add`, `state set`, `state show` and `decide` takes `--help`, which prints its
+flags and changes nothing.
 
-## Verdicts and the ladder
+## Exit codes and verdicts
 
-Five verdicts, defined in `src/ledger.ts:17-23`, mapped from the evidence ladder in
-`skills/router/references/evidence-ladder.md`:
-
-| Rung reached | Verdict |
+| Code | Meaning |
 |---|---|
-| 5 — you reproduced it in the running system | `live-verified` |
-| 4 — you ran a test that fails loudly if you are wrong | `test-verified` |
-| 2–3 — you pointed at the line, or walked the failure, or type-checked | `type-check-only` |
-| could not run the check at all | `verifier-blocked` |
-| ran it and it failed | `verifier-failed` |
+| 0 | pass |
+| 1 | a gate failure, or "wait" |
+| 2 | a usage error, or "stop" |
+| 3 | a `verify` run did not restore the tree |
 
-`verifier-blocked` and `verifier-failed` clear nothing; they exist so "I could not check" and
-"it failed" are recorded facts instead of silence.
+The ledger verdicts are `live-verified`, `test-verified`, `type-check-only`,
+`verifier-blocked`, `verifier-failed`. Item statuses are in
+[How-A-Work-Item-Flows](How-A-Work-Item-Flows).
 
-## setup
+## Subcommands
 
-```console
-$ mstack setup
-[ok]    state.json written
-[ok]    progress/current.md written
-[ok]    progress/history.md written
-[ok]    ledger.tsv ready
-[ok]    decisions.tsv ready
+| Command | What it does |
+|---|---|
+| `setup [--force]` | creates `.mstack/` in the current repository |
+| `gate [--full] [--quiet]` | the session gate; `--full` also runs the verification; `--quiet` prints failures only |
+| `state list`, `state active` | show the work items, or the active one |
+| `state show <ref> [--json]` | one item with every field |
+| `state add --slug S --title T [...]` | adds an item, `pending` |
+| `state set <ref> [--status S] [...]` | moves or corrects an item; `--clear <field>` removes one |
+| `ledger record <target> <sha> <verdict> --evidence E [--verifier V]` | records a verdict |
+| `ledger check <target> [sha] [--min V]` | exits 1 when no verdict holds at that commit |
+| `ledger summary` | prints the rows |
+| `decide --phase P --decision D --why W --evidence E --result R [--resolves <ref>] [--item <slug>]` | one decision row |
+| `verify --mutation [--timeout S]`, `verify --restore` | reverts the item's code, runs its verification, puts the tree back |
+| `worktree new <slug> [--prefix fix] [--base origin/main]`, `worktree list`, `worktree prune [--yes]` | isolated worktrees |
+| `merge-gate <pr> [--target <slug>] [--min <verdict>]` | go, wait or stop for a PR |
+| `fanout plan --kind K --worker W...`, `fanout check` | one report path per parallel worker, and who is missing |
+| `cost [slug] [--by role\|item\|model] [--json]` | tokens and review rounds, from `costs.tsv` |
+| `statusline [--subagent]` | renders the status line from JSON on stdin |
+| `hook <name>` | the six hook handlers; Claude Code calls these, you do not |
+| `lint-plugin [dir]` | validates the plugin's own skills, agents, hooks and links |
+| `version` | which copy is running |
 
-PASSED - 0 failures, 0 warnings
-```
-
-Never overwrites an existing file unless you pass `--force`.
-
-## gate
-
-```console
-$ mstack gate --quiet; echo $?
-0
-```
-
-Fast, milliseconds, safe as a `Stop` hook. `--full` also runs the project's `verify` command
-and the active item's `verification` command. `--quiet` prints failures only. The full
-walkthrough of every check is in [Gates-and-Hooks](Gates-and-Hooks).
-
-## state add / list / set / active
+## Examples
 
 ```console
-$ mstack state add --slug greet-flag --title "greet --shout uppercases the greeting" \
-    --acceptance '`python3 greet.py --shout world` prints HELLO, WORLD' \
-    --acceptance "test_greet.py covers the flag and the default" \
-    --verification "python3 -m unittest test_greet -v" --source "direct request"
-added 1 greet-flag (pending)
-
 $ mstack state list
-  1 greet-flag (pending)  greet --shout uppercases the greeting
+  1 greet-flag (done)  greet --shout uppercases the greeting
 
-$ mstack state set greet-flag --status in_progress
-1 greet-flag (in_progress)
-
-$ mstack state active
-greet-flag
-```
-
-`state list` marks active items with `*`. `state active` prints the slug alone to stdout so
-`SLUG=$(mstack state active)` works, and exits 1 with a stderr note when nothing is active.
-`state set` accepts an id or a slug, refuses illegal transitions and unanswered forks (exit 2),
-and takes `--force` for the deliberate exception, which the gate will still audit. Other flags:
-`--sdd` to opt into the spec path, `--decision-required "<the fork>"`, `--closed-by "<note>"`.
-
-```console
-$ mstack state set greet-flag --status done
-mstack: in_progress -> done is not a legal transition
-        pass --force if you mean to skip a phase, and say why in decisions.tsv
-```
-
-## ledger record / check / summary
-
-```console
-$ mstack ledger record greet-flag "$(git rev-parse HEAD)" test-verified \
-    --evidence "python3 -m unittest test_greet -v: 2 tests, OK" --verifier implementer
-recorded test-verified for greet-flag at 4b63888b
-
-$ mstack ledger check greet-flag
-PASS test-verified at 4b63888b by implementer
+$ mstack state show greet-flag
+id: 1
+slug: greet-flag
+title: greet --shout uppercases the greeting
+status: done
+source: direct request
+base: 834c006bb1a27dd91745b3e8ac138f8bdd475e39
+verification: python3 -m unittest test_greet -v
+closed_by: demo walkthrough
+acceptance:
+  - `python3 greet.py --shout world` prints HELLO, WORLD
+  - test_greet.py covers the flag and the default
 
 $ mstack ledger summary
-2026-08-19T21:08:48.016Z  greet-flag  4b63888b  test-verified  python3 -m unittest test_greet -v: 2 tests, OK
-2026-08-19T21:08:56.136Z  greet-flag  4b63888b  test-verified  reviewer re-ran python3 -m unittest test_greet: 2 tests, OK; diff read against both acceptance bullets
+2026-12-05T19:06:42.983Z  greet-flag  b32699c9  test-verified  .mstack/progress/impl_greet-flag.md: python3 -m unittest test_greet -v, 2 tests, OK
+2026-12-05T19:06:44.419Z  greet-flag  b32699c9  test-verified  reviewer ran mstack gate --full: python3 -m unittest test_greet -v, 2 tests, OK; ...
+
+$ mstack ledger check greet-flag
+FAIL no verdict at ed0ffb4c; 2 row(s) exist at other SHAs and a new head SHA voids them
 ```
 
-The SHA must name a commit that exists in this repository, and the evidence must be at least a
-phrase; forty zeros and a one-character evidence both used to record fine, and no longer do.
-`check` takes an optional SHA (default: the current head) and `--min <verdict>` for a floor.
-The row is keyed by `(target, sha)`, so a new commit voids it:
+`ledger check` exited 1 there. A command that names no item exits 2:
 
 ```console
-$ mstack ledger check greet-flag        # after one more commit
-FAIL no verdict at 542ac0cf; 2 row(s) exist at other SHAs and a new head SHA voids them
+$ mstack state set nope --status done
+mstack: no item matches 'nope'
 ```
 
-## decide
+Record a decision, then allocate report paths for a two-lens review panel on the active item.
+This is a copy of `examples/notes-cli/` with `export-json` at `specifying`. Each worker gets
+its own path, because two workers on one filename lose a report silently:
 
 ```console
-$ mstack decide --phase implement --decision "Ship the status line as 'mstack statusline'" \
-    --why "A second executable would duplicate the whole launcher" \
-    --evidence "bin/mstack:20-53 is the entire runtime resolution" \
-    --result "acceptance bullet amended"
+$ mstack decide --phase design --decision "keep the export a plain JSON array" --why "one consumer, no version field needed yet" \
+    --evidence "src/storage.py" --result "chosen" --item export-json
 recorded
-```
 
-One row per decision, append-only, TSV so GitHub renders it as a table. With `--resolves
-<ref>`, the same command answers an item's `decision_required` fork: it writes the row with a
-`resolves` column naming the item and stamps the item with the row's timestamp, atomically.
-A decision that says nothing is refused:
-
-```console
-$ mstack decide --phase spec --decision "x" --why "y" --evidence "z" --result done --resolves export-json
-mstack: resolving a fork needs --decision to say something; got 1 characters, and a token is not an answer
-        answer it properly or leave the fork open; a row nobody can read is the boolean this mechanism exists to avoid
-
-$ mstack decide --phase spec --decision "The export is a stable public contract; the envelope carries a version field and a compatibility rule" \
-    --why "The consumer is another tool running unattended, so a silent shape change breaks it; versioning turns that break into a detectable one" \
-    --evidence "Asked the requester; the consuming tool parses the output in CI, quoted in the item source thread" \
-    --result "versioned envelope; breaking changes bump the version" \
-    --resolves export-json
-recorded, and export-json no longer has an open fork
-```
-
-## worktree new / list / prune
-
-```console
-$ mstack worktree new export-json --base main
-Preparing worktree (new branch 'feat/export-json')
-/private/tmp/.../demo-repo-wt-export-json
-branch feat/export-json from main at cf928696
-record that base SHA in .mstack/progress/current.md before you start
-
-$ mstack worktree list
-542ac0cf  feat/greet-flag                    main,dirty     /private/tmp/.../demo-repo
-cf928696  feat/export-json                   merged         /private/tmp/.../demo-repo-wt-export-json
-
-$ mstack worktree prune
-would remove /private/tmp/.../demo-repo-wt-export-json - feat/export-json is merged into the default branch
-
-nothing was removed. Re-run with --yes once you have read the list.
-
-$ mstack worktree prune --yes
-removing /private/tmp/.../demo-repo-wt-export-json - feat/export-json is merged into the default branch
-removed 1 worktree(s)
-```
-
-The default base is `origin/main`; in a repository with no remote, pass `--base main`
-explicitly, or `worktree new` fails on the missing reference. `--prefix fix` changes the
-`feat/` branch prefix. Each worktree carries its own `.mstack/`, which is what makes "one
-active item" mean one active item *here*. Prune is a dry run until `--yes`, refuses a dirty
-worktree (checked including ignored files, because a `.env` is exactly what `--porcelain`
-alone misses), and never offers the worktree you are standing in.
-
-## merge-gate
-
-```console
-$ mstack merge-gate 1
-mstack: gh pr view 1 failed
-        Command failed: gh pr view 1 --json number,state,isDraft,mergeStateStatus,reviewDecision,headRefOid,statusCheckRollup - check 'gh auth status'
-```
-
-That run is from a repository with no remote, and the refusal is the documented behaviour:
-without a PR to inspect it stops (exit 2) rather than deciding on nothing. Against a real PR it
-prints `GO`, `WAIT` or `STOP` with every reason, and exits 0, 1 or 2 respectively. `--target
-<slug>` names the ledger row to require and `--min <verdict>` sets the floor. Its rules are in
-[Gates-and-Hooks](Gates-and-Hooks).
-
-## fanout plan / check
-
-```console
-$ mstack fanout plan --kind review --worker correctness --worker security --worker tests
-review fan-out on export-json, 3 worker(s):
-  correctness	/private/tmp/.../demo-repo/.mstack/progress/review_export-json_correctness.md
-  security	/private/tmp/.../demo-repo/.mstack/progress/review_export-json_security.md
-  tests	/private/tmp/.../demo-repo/.mstack/progress/review_export-json_tests.md
+$ mstack fanout plan --kind review --worker correctness --worker facts
+review fan-out on export-json, 2 worker(s):
+  correctness	.../.mstack/progress/review_export-json_correctness.md
+  facts	.../.mstack/progress/review_export-json_facts.md
 
 Give each worker its own path. Two workers with one filename lose a report silently.
-
-$ mstack fanout check --kind review --worker correctness --worker security --worker tests
--- review fan-out on export-json
-[ok]    correctness -> review_export-json_correctness.md (127 bytes)
-[ok]    tests -> review_export-json_tests.md (121 bytes)
-[fail]  security returned without writing its report
-        fix: its reply is not evidence; re-run it and have it write the file before returning
 ```
 
-`plan` allocates one report path per parallel worker **before** launch and refuses a fan-out
-past the session's concurrency cap, because spawning past it fails outright rather than
-queueing. `check` names the workers that did not report, rather than counting them: "security
-did not report" tells you what to re-run. Kinds cover the roles with report contracts plus
-`explore` and `design`.
+A lone review takes `fanout plan --kind review --solo`. It counts every review report of the
+item, so a lone review after a panel is `review_<slug>_r2.md`, and from round 3 it refuses
+without `--justify "<why>"`.
 
-## statusline
+A worktree is a second checkout of the repository on its own branch, with its own `.mstack/`,
+so "one active item" means one per worktree. `--base` defaults to `origin/` plus the default branch:
 
 ```console
-$ printf '{"model":{"display_name":"Opus"},"workspace":{"current_dir":"%s"},"context_window":{"used_percentage":31}}' "$PWD" \
-    | mstack statusline
-Opus · feat/greet-flag · #3 export-json · spec_ready · unverified · ctx 31%
+$ mstack worktree new try-x --prefix spike --base main
+Preparing worktree (new branch 'spike/try-x')
+.../wt-wt-try-x
+branch spike/try-x from main at 834c006b
+record that base SHA in .mstack/progress/current.md before you start
 ```
 
-Reads Claude Code's status-line JSON on stdin, prints one line (with ANSI colour, stripped
-here), exits 0 no matter what. `--subagent` renders the agent-panel rows instead. Wiring and
-the full behaviour are in [Status-Line](Status-Line).
-
-## lint-plugin
-
-```console
-$ mstack lint-plugin .
--- manifest
-[ok]    plugin name: mstack
-...
--- shipped commands
-[ok]    32 file(s), no command that would hang on stdin
-
--- cross-references
-[ok]    17 skills and agents, every cross-reference in 37 file(s) resolves
-
--- single source of truth
-[ok]    the lifecycle enum appears only in src/lifecycle.ts
-
-PASSED - 0 failures, 0 warnings
-```
-
-Validates the prose the way tests validate the code: front matter and description caps on
-every skill, every relative link in the reference files, every `mstack:` cross-reference,
-hook events against the handler list, a ban on shipping any command shaped like `rg PATTERN
---glob '*.md'` with no path (which blocks forever on a subagent's stdin; one such command
-shipped and hung the agent that ran it), and a check that the lifecycle enum exists in exactly
-one file.
+`mstack worktree list` tags each row `main`, `merged` or `dirty`, and `worktree prune` lists
+the removable ones and removes nothing without `--yes`. `mstack cost` prints
+`no cost rows recorded yet` until a session has ended with `record_costs` on.

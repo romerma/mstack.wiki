@@ -1,40 +1,75 @@
 # Getting started
 
-This page takes a clean repository from nothing to a first closed work item. Every command
-block below is followed by the output it actually produced; the run was done in a scratch
-repository containing one Python file and one test. Where a command is refused, the refusal is
-the product working, and it is shown rather than edited out.
-
-## Prerequisites
-
-- Claude Code.
-- `bun`, or `node` 22.6 or newer. There is no build step: the TypeScript in `src/` is what
-  runs. The launcher prefers bun and falls back to node, where types are stripped natively from
-  22.6 onward (`bin/mstack:43-53`).
+Install the plugin and take one small item from filed to closed. You need Claude Code, `bun`
+or `node` 22.6 or newer, `git`, and `python3` for the demo project; there is no build step.
 
 ## Install
 
-Point Claude Code at a clone. There is nothing to build and nothing to install:
-
 ```bash
-git clone https://github.com/romerma/mstack.git
-claude --plugin-dir "$PWD/mstack"
+claude plugin marketplace add romerma/mstack --scope project
+claude plugin install mstack@mstack --scope project
+```
+Run these in the repository you want mstack in. mstack is installed per project, never at user
+scope (the default scope of `claude plugin install` is user).
+
+
+Or point Claude Code at a clone: `git clone https://github.com/romerma/mstack.git`, then
+`claude --plugin-dir "$PWD/mstack"`.
+
+## What you type
+
+Inside Claude Code, in your repository, two lines:
+
+```
+/mstack:setup
+/mstack add a --shout flag to greet, so `greet.py --shout world` prints HELLO, WORLD
 ```
 
-The marketplace route works too:
+`/mstack:setup` creates the store and seeds the queue from what the repository says. The
+second line files an item (below it is `greet-flag`), an implementer builds it test first, a
+reviewer that did not write the code judges it, and the item closes only when the checks pass.
+What you see at the end is the item `done` and a green `mstack gate`.
 
-```bash
-/plugin marketplace add romerma/mstack
-/plugin install mstack@mstack
+The rest of the page is what happens underneath: the commands those agents run, so you can see
+each check and each refusal. Every command below was run for this page, in a demo repository,
+and the output under it is what it printed (your hashes will differ). A refusal is the product
+working, so it is shown. `mstack` is on `PATH` only for Claude's Bash calls, because Claude
+Code adds a plugin's `bin/` to that tool's `PATH`; in your own terminal run `bin/mstack` from a
+clone, or the full path of the installed plugin.
+
+## The repository this page starts from
+
+A git repository on `main` with one commit: `greet.py`, `test_greet.py` and a `.gitignore`.
+
+`greet.py`:
+
+```python
+import sys
+
+
+def greet(name):
+    return f"Hello, {name}"
+
+
+if __name__ == "__main__":
+    print(greet(sys.argv[1]))
 ```
 
-Either way, `mstack` is now on `PATH` for every Bash call Claude Code makes, and the five hooks
-in `hooks/hooks.json` are active.
+`test_greet.py`:
+
+```python
+import unittest
+from greet import greet
+
+
+class TestGreet(unittest.TestCase):
+    def test_default(self):
+        self.assertEqual(greet("world"), "Hello, world")
+```
+
+`.gitignore` holds `__pycache__/`. Then `git init -b main`, `git add -A`, `git commit -m "init"`.
 
 ## Create the store
-
-Inside Claude Code, `/mstack:setup` walks this for you and seeds the queue from what the
-repository already says. Underneath it is the CLI, which you can also drive directly:
 
 ```console
 $ mstack setup
@@ -43,30 +78,19 @@ $ mstack setup
 [ok]    progress/history.md written
 [ok]    ledger.tsv ready
 [ok]    decisions.tsv ready
+[ok]    costs.tsv ready
+[ok]    .mstack/.gitattributes ready (the append-only tables merge as a union)
+[ok]    .mstack/.gitignore ready (verification.tsv and hook-errors.log are machine-local)
 
 PASSED - 0 failures, 0 warnings
 ```
 
-Prove the store is healthy. Straight after `setup`, with `.mstack/` not yet committed, the
-gate passes with two warnings:
+Check it. Two warnings are the gate telling the truth: the store is uncommitted and you are
+on `main`.
 
 ```console
 $ mstack gate
--- store
-[ok]    state.json exists
-[ok]    progress/current.md exists
-[ok]    progress/history.md exists
-[ok]    state.json parses and has the right shape (0 items)
-
--- state
-[ok]    ids are unique
-[ok]    slugs are unique
-[ok]    every item has at least one acceptance criterion
-[ok]    no active item
-[ok]    no item carries a decision fork
-[ok]    no sdd item is past specifying
-[ok]    no closed items to audit
-
+...
 -- workspace
 [warn]  on main; feature work belongs on its own branch
 [warn]  1 uncommitted change(s); expected mid-session, not at close
@@ -74,46 +98,9 @@ $ mstack gate
 PASSED - 0 failures, 2 warnings
 ```
 
-Warnings do not stop a session; failures do, and these two warnings are the gate telling the
-truth about the state you are in: the store is uncommitted and you are on the default branch.
-Commit the store; it is durable state and belongs in version control:
+Commit the store with `git add -A && git commit -m "chore: add the mstack store"`.
 
-```console
-$ git add -A
-$ git commit -m "chore: add the mstack store"
-[main cf92869] chore: add the mstack store
- 5 files changed, 51 insertions(+)
- create mode 100644 .mstack/decisions.tsv
- create mode 100644 .mstack/ledger.tsv
- create mode 100644 .mstack/progress/current.md
- create mode 100644 .mstack/progress/history.md
- create mode 100644 .mstack/state.json
-```
-
-## Wire the status line
-
-Claude Code takes `statusLine` from your settings, not from a plugin, so add it yourself in
-`~/.claude/settings.json` or the project's `.claude/settings.json`:
-
-```json
-{
-  "statusLine": {
-    "type": "command",
-    "command": "mstack statusline",
-    "refreshInterval": 10
-  }
-}
-```
-
-If the bar comes up empty, point `command` at the absolute path `which mstack` prints inside a
-Claude Code Bash call. The full wiring, including the subagent rows, is in
-[Status-Line](Status-Line).
-
-## A first item, end to end
-
-The scratch repository has `greet.py` and `test_greet.py`. The item: a `--shout` flag.
-
-### Add it and open it
+## Add the item and open it
 
 ```console
 $ mstack state add --slug greet-flag --title "greet --shout uppercases the greeting" \
@@ -124,40 +111,61 @@ $ mstack state add --slug greet-flag --title "greet --shout uppercases the greet
 added 1 greet-flag (pending)
 
 $ git switch -c feat/greet-flag
-Switched to a new branch 'feat/greet-flag'
-
 $ mstack state set greet-flag --status in_progress
 1 greet-flag (in_progress)
+  status: "pending" -> "in_progress"
+  base: (unset) -> "834c006bb1a27dd91745b3e8ac138f8bdd475e39"
 ```
 
-### The gate holds you to the checkpoint discipline
+## The gate holds you to the checkpoint
 
-Run the gate with the item open and `progress/current.md` untouched:
+With the item open and `.mstack/progress/current.md` untouched (in a real session the agent
+fills it in):
 
 ```console
 $ mstack gate
 ...
-[ok]    one active item: greet-flag (in_progress)
 [fail]  1 greet-flag (in_progress) is active but progress/current.md is not: the Item line still says _none_; Next step is still the empty template
         fix: if this session dies now, nothing tells the next one where to start
 ...
 FAILED - 1 failure, 1 warning
 ```
 
-Fill in the Item line and the Next step in `.mstack/progress/current.md` and the gate goes
-green. This is the file that survives a crashed context window, and the gate checks that it
-says something, not merely that it exists.
+Edit two lines of `current.md` and leave the rest of the template: change `- **Item:** _none_`
+to `- **Item:** greet-flag, the --shout flag`, and replace the italic line under `## Next step`
+with `add the flag and its test, then verify`. This file survives a crashed context window.
 
-### Do the work and verify it
+## Do the work and verify it
 
-Add the flag and its test, then run the verification the item names:
+Replace `greet.py` with:
+
+```python
+import sys
+
+
+def greet(name, shout=False):
+    text = f"Hello, {name}"
+    return text.upper() if shout else text
+
+
+if __name__ == "__main__":
+    args = sys.argv[1:]
+    print(greet([a for a in args if a != "--shout"][0], "--shout" in args))
+```
+
+and add `test_shout` to `test_greet.py`:
+
+```python
+    def test_shout(self):
+        self.assertEqual(greet("world", shout=True), "HELLO, WORLD")
+```
 
 ```console
 $ python3 greet.py --shout world
 HELLO, WORLD
 
 $ python3 -m unittest test_greet -v
-test_greet (test_greet.TestGreet) ... ok
+test_default (test_greet.TestGreet) ... ok
 test_shout (test_greet.TestGreet) ... ok
 
 ----------------------------------------------------------------------
@@ -166,63 +174,102 @@ Ran 2 tests in 0.000s
 OK
 ```
 
-Commit the work, then record the verdict against the head SHA:
+Write the implementation report, `.mstack/progress/impl_greet-flag.md`. The close reads its
+`| R | Test | Where |` table: one row per acceptance bullet in order (`A1`, `A2`), and `Where`
+is a line of your own test file (`test_greet.py:6` is `def test_default`, `:9` is
+`def test_shout`).
+
+```markdown
+# greet-flag: implementation report
+
+## What changed
+
+`greet.py` takes `--shout`; `test_greet.py` covers the flag and the default.
+
+## R to test
+
+| R | Test | Where |
+|---|---|---|
+| A1 | test_shout | test_greet.py:9 |
+| A2 | test_default, test_shout | test_greet.py:6, test_greet.py:9 |
+```
+
+Commit the work and the report, then record the verdict against the head commit:
 
 ```console
 $ git add -A
 $ git commit -m "feat: greet --shout uppercases the greeting"
-[feat/greet-flag 4b63888] feat: greet --shout uppercases the greeting
- 4 files changed, 34 insertions(+), 11 deletions(-)
+[feat/greet-flag b32699c] feat: greet --shout uppercases the greeting
+ 5 files changed, 37 insertions(+), 6 deletions(-)
+ create mode 100644 .mstack/progress/impl_greet-flag.md
 
 $ mstack ledger record greet-flag "$(git rev-parse HEAD)" test-verified \
-    --evidence "python3 -m unittest test_greet -v: 2 tests, OK" --verifier implementer
-recorded test-verified for greet-flag at 4b63888b
+    --evidence ".mstack/progress/impl_greet-flag.md: python3 -m unittest test_greet -v, 2 tests, OK" \
+    --verifier implementer
+recorded test-verified for greet-flag at b32699c9
 ```
 
-`test-verified` is rung 4 on the evidence ladder: a test that calls the real code and fails
-loudly if you are wrong. The verdict enum and the ladder are in
-[State-Files](State-Files).
-
-### The lifecycle refuses the shortcut
+## The lifecycle refuses the shortcut
 
 ```console
 $ mstack state set greet-flag --status done
 mstack: in_progress -> done is not a legal transition
         pass --force if you mean to skip a phase, and say why in decisions.tsv
-```
 
-The legal route is `in_progress -> reviewing -> verifying -> done`:
-
-```console
 $ mstack state set greet-flag --status reviewing
 1 greet-flag (reviewing)
-$ mstack state set greet-flag --status verifying
-1 greet-flag (verifying)
-$ mstack state set greet-flag --status done --closed-by "demo walkthrough"
-1 greet-flag (done)
+  status: "in_progress" -> "reviewing"
 ```
 
-### The close is audited, and the author's word is not enough
+## The close needs someone else's verdict
 
-The item is `done`, a verdict exists, and the gate still refuses:
+With only the implementer's row, the close is refused, and `--force` does not get past it:
 
 ```console
-$ mstack gate
-...
-[fail]  items closed on a verdict from the pass that wrote the code: greet-flag (only implementer)
-        fix: a closing verdict has to come from somewhere other than the implementer; run the verification again from a pass that did not write it
-...
-FAILED - 1 failure, 1 warning
+$ mstack state set greet-flag --status done --force --closed-by "demo walkthrough"
+mstack: greet-flag cannot close: its only verdicts are from the pass that wrote the code (only implementer)
+        a closing verdict has to come from a pass that did not write the code; run the verification again from one and record the row under a name that is not the author's (your own name, or `ci`), or, if no check could be run, record `verifier-blocked` under such a name
 ```
 
-This is `require_verdict_to_close` doing its job. A reviewer that did not write the code runs
-the verification itself and records its own row:
+The reviewer, at `reviewing`, runs the verification itself with `gate --full`, then
+`verify --mutation`: it puts the item's code back as it was, keeps the new tests, runs them,
+and restores the code. The tests must fail on the old code; here they do, with a `TypeError`.
+
+```console
+$ mstack gate --full
+...
+-- verification
+...
+[ok]    python3 -m unittest test_greet -v
+
+PASSED - 0 failures, 1 warning
+
+$ mstack verify --mutation
+mutation: greet-flag (1), start 834c006b (base), 1 code file(s) to revert
+...
+mutation: restored 1, tree verified, lock removed
+...
+  | TypeError: greet() got an unexpected keyword argument 'shout'
+...
+mutation-killed: `python3 -m unittest test_greet -v` failed without the change (exit 1; a build failure and an assertion failure look the same here)
+```
+
+The reviewer records its own row at the same commit, and the item moves on and closes:
 
 ```console
 $ mstack ledger record greet-flag "$(git rev-parse HEAD)" test-verified \
-    --evidence "reviewer re-ran python3 -m unittest test_greet: 2 tests, OK; diff read against both acceptance bullets" \
+    --evidence "reviewer ran mstack gate --full: python3 -m unittest test_greet -v, 2 tests, OK; diff read against both acceptance bullets; mstack verify --mutation: mutation-killed" \
     --verifier reviewer
-recorded test-verified for greet-flag at 4b63888b
+recorded test-verified for greet-flag at b32699c9
+
+$ mstack state set greet-flag --status verifying
+1 greet-flag (verifying)
+  status: "reviewing" -> "verifying"
+
+$ mstack state set greet-flag --status done --closed-by "demo walkthrough"
+1 greet-flag (done)
+  status: "verifying" -> "done"
+  closed_by: (unset) -> "demo walkthrough"
 
 $ mstack gate
 ...
@@ -231,41 +278,26 @@ $ mstack gate
 PASSED - 0 failures, 1 warning
 ```
 
-In a real session the reviewer is the `mstack:reviewer` agent, which ships without `Write` or
-`Edit` and re-runs the verification rather than trusting pasted output. The point survives
-either way: the item closed on a second pass's evidence, not the author's.
+In a real session the reviewer is the `mstack:reviewer` agent, which has no `Write` or `Edit`
+and re-runs the verification instead of trusting pasted output.
 
-### What a new commit does to that verdict
+## A new commit voids the verdict
 
-The close touched `.mstack/`, so commit the bookkeeping, then make any further commit and ask
-the ledger again:
+Commit the close, make any further commit, and ask the ledger again:
 
 ```console
-$ git add -A
-$ git commit -m "chore: close greet-flag"
-[feat/greet-flag ccb9e2e] chore: close greet-flag
- 2 files changed, 5 insertions(+), 2 deletions(-)
-
+$ git add -A && git commit -m "chore: close greet-flag"
 $ printf '# demo\n' > README.md
-$ git add -A
-$ git commit -m "docs: add a readme"
-[feat/greet-flag 542ac0c] docs: add a readme
- 1 file changed, 1 insertion(+)
- create mode 100644 README.md
-
+$ git add -A && git commit -m "docs: add a readme"
 $ mstack ledger check greet-flag
-FAIL no verdict at 542ac0cf; 2 row(s) exist at other SHAs and a new head SHA voids them
+FAIL no verdict at ed0ffb4c; 2 row(s) exist at other SHAs and a new head SHA voids them
 ```
 
-A verdict is keyed by `(target, sha)`. This staleness is the one signal the status line exists
-to surface while there is still time to act on it; see [Status-Line](Status-Line).
+A verdict is keyed by `(target, sha)`. The [Status-Line](Status-Line) shows this staleness
+while there is still time to act.
 
-## Where to go next
+## Where next
 
-- [How-A-Work-Item-Flows](How-A-Work-Item-Flows) for the full lifecycle, the spec path, and
-  the `decision_required` gate this walkthrough did not trigger.
-- [The-CLI](The-CLI) for every subcommand, including the ones a first item does not need:
-  worktrees, fan-out, the merge gate.
-- `examples/notes-cli/` in the repository is a seeded playground with three items, one of them
-  carrying a real product fork, and a README section on breaking the gate on purpose.
-- [The-Story](The-Story) for why the plugin is shaped like this.
+- [How-A-Work-Item-Flows](How-A-Work-Item-Flows): the statuses, the spec path, the fork gate.
+- [Skills-and-Playbooks](Skills-and-Playbooks): what `/mstack <request>` does for you.
+- `examples/notes-cli/`: a seeded repository, with ways to break the gate on purpose.
